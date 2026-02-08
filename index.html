@@ -1,0 +1,204 @@
+<!-- FILE: topone-konseli.html
+Arsitektur Singkat:
+- Storage: localStorage (threads, sesi konseli)
+- Alur: Konseli membuat sesi anonim → kirim curhat → tersimpan ke inbox_konselor → konselor membalas → sinkron via BroadcastChannel/storage event
+- Notifikasi: Web Notification (jika diizinkan) + fallback toast
+- Retensi: konseli dapat hapus riwayat lokal sendiri
+- Batasan: tanpa server, sinkron hanya di perangkat/tab yang sama
+-->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TopOne Care — Konseli</title>
+<meta name="theme-color" content="#FF4DA6">
+<style>
+:root{
+  --pink:#FF4DA6; --blue:#3B82F6; --bg:#F8FAFF; --card:#FFFFFF; --text:#1F2937;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  background:linear-gradient(135deg,var(--pink),var(--blue));
+  min-height:100vh;color:var(--text);
+}
+header{
+  padding:20px;border-bottom-left-radius:24px;border-bottom-right-radius:24px;
+  background:rgba(255,255,255,.9);
+}
+h1{margin:0;font-size:1.4rem}
+main{padding:16px}
+.card{
+  background:var(--card);border-radius:18px;padding:16px;
+  box-shadow:0 10px 25px rgba(0,0,0,.08);margin-bottom:16px;
+}
+button{
+  width:100%;padding:14px;border:none;border-radius:14px;
+  font-size:1rem;font-weight:600;color:white;
+  background:linear-gradient(135deg,var(--pink),var(--blue));
+}
+button.secondary{background:#E5E7EB;color:#111827}
+textarea,select{
+  width:100%;padding:12px;border-radius:12px;border:1px solid #D1D5DB;
+  font-size:1rem;margin-top:8px;
+}
+nav{
+  position:fixed;bottom:0;left:0;right:0;background:white;
+  display:flex;gap:8px;padding:8px;border-top:1px solid #E5E7EB;
+}
+nav button{flex:1;font-size:.9rem}
+.hidden{display:none}
+.toast{
+  position:fixed;bottom:90px;left:50%;transform:translateX(-50%);
+  background:#111827;color:white;padding:12px 16px;border-radius:12px;
+}
+.thread{padding:12px;border-bottom:1px solid #E5E7EB}
+.msg.konseli{text-align:right}
+.msg.konselor{text-align:left}
+.msg span{
+  display:inline-block;padding:10px 14px;border-radius:14px;
+  margin:4px 0;max-width:80%;
+}
+.msg.konseli span{background:#FBCFE8}
+.msg.konselor span{background:#DBEAFE}
+small{color:#6B7280}
+</style>
+</head>
+<body>
+<header>
+  <h1>TopOne Care — Konseli</h1>
+</header>
+
+<main>
+  <!-- BERANDA -->
+  <section id="home" class="card">
+    <div id="logo-placeholder" style="height:80px;border:2px dashed #9CA3AF;border-radius:12px;
+    display:flex;align-items:center;justify-content:center;margin-bottom:12px">
+      Logo PIK-R Top One<br><small>(Ganti dengan logo SVG asli nanti)</small>
+    </div>
+    <p id="quote"></p>
+    <button onclick="show('konsul')">Mulai Konsul</button>
+  </section>
+
+  <!-- KONSUL -->
+  <section id="konsul" class="card hidden">
+    <h3>Konsultasi Anonim</h3>
+    <label>Kategori</label>
+    <select id="category">
+      <option>Akademik</option><option>Pertemanan</option>
+      <option>Keluarga</option><option>Diri Sendiri</option><option>Lainnya</option>
+    </select>
+    <label>Curhat kamu</label>
+    <textarea id="text" rows="5" placeholder="Tulis ceritamu di sini..."></textarea>
+    <button onclick="send()">Kirim</button>
+  </section>
+
+  <!-- RIWAYAT -->
+  <section id="history" class="card hidden">
+    <h3>Riwayat Konsul</h3>
+    <div id="list"></div>
+    <button class="secondary" onclick="newSession()">Buat Sesi Anonim Baru</button>
+    <button class="secondary" onclick="clearMine()">Hapus Riwayat Saya</button>
+  </section>
+
+  <!-- CHAT -->
+  <section id="chat" class="card hidden">
+    <div id="chatbox"></div>
+    <button class="secondary" onclick="show('history')">Kembali</button>
+  </section>
+</main>
+
+<nav>
+  <button onclick="show('home')">Beranda</button>
+  <button onclick="show('konsul')">Konsul</button>
+  <button onclick="show('history')">Riwayat</button>
+</nav>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+/* ===== UTIL ===== */
+const bc=new BroadcastChannel('topone');
+const QUOTES=[
+"Setiap perasaanmu valid.","Kamu tidak sendirian.",
+"Berani cerita adalah langkah kuat.","Pelan-pelan juga proses.",
+"Kamu layak didengar.","Hari ini boleh lelah.",
+"Masalah bisa dibagi.","Tidak apa-apa meminta bantuan.",
+"Kamu berharga.","Satu langkah kecil tetap maju.",
+"Semua butuh waktu.","Bernapaslah sebentar.",
+"Kamu cukup.","Cerita ini aman.",
+"Ada harapan."
+];
+const sidKey='topone_sessionId';
+let sessionId=localStorage.getItem(sidKey)||('S'+crypto.randomUUID());
+localStorage.setItem(sidKey,sessionId);
+
+/* ===== UI ===== */
+function show(id){
+ ['home','konsul','history','chat'].forEach(s=>document.getElementById(s).classList.add('hidden'));
+ document.getElementById(id).classList.remove('hidden');
+ if(id==='history')renderHistory();
+}
+function toast(t){
+ const el=document.getElementById('toast');
+ el.textContent=t;el.classList.remove('hidden');
+ setTimeout(()=>el.classList.add('hidden'),3000);
+}
+
+/* ===== DATA ===== */
+function load(){return JSON.parse(localStorage.getItem('threads')||'[]')}
+function save(d){localStorage.setItem('threads',JSON.stringify(d));bc.postMessage('update')}
+
+/* ===== ACTIONS ===== */
+function send(){
+ const txt=text.value.trim();
+ if(!txt)return toast('Curhat tidak boleh kosong');
+ const th={
+  id:'T'+crypto.randomUUID(),
+  sessionId,createdAt:Date.now(),category:category.value,
+  messages:[{from:'konseli',text:txt,at:Date.now()}],
+  status:'MENUNGGU'
+ };
+ const all=load();all.push(th);save(all);
+ text.value='';toast('Pesan terkirim');show('history');
+ if(Notification.permission==='granted')
+   new Notification('TopOne Care',{body:'Pesanmu terkirim'});
+}
+function renderHistory(){
+ const all=load().filter(t=>t.sessionId===sessionId);
+ list.innerHTML='';
+ all.forEach(t=>{
+  const d=document.createElement('div');d.className='thread';
+  d.innerHTML=`<b>${t.category}</b><br>
+  <small>${new Date(t.createdAt).toLocaleString()} — ${t.status}</small>`;
+  d.onclick=()=>openThread(t.id);list.appendChild(d);
+ });
+}
+function openThread(id){
+ const t=load().find(x=>x.id===id);if(!t)return;
+ chatbox.innerHTML='';
+ t.messages.forEach(m=>{
+  const div=document.createElement('div');div.className='msg '+m.from;
+  div.innerHTML=`<span>${m.text}</span>`;chatbox.appendChild(div);
+ });
+ show('chat');
+}
+function newSession(){
+ sessionId='S'+crypto.randomUUID();
+ localStorage.setItem(sidKey,sessionId);
+ toast('Sesi baru dibuat');renderHistory();
+}
+function clearMine(){
+ if(!confirm('Hapus semua riwayat konseli di perangkat ini?'))return;
+ const all=load().filter(t=>t.sessionId!==sessionId);
+ save(all);toast('Riwayat dihapus');renderHistory();
+}
+
+/* ===== INIT ===== */
+quote.textContent=QUOTES[Math.floor(Math.random()*QUOTES.length)];
+if(Notification.permission!=='granted')Notification.requestPermission();
+bc.onmessage=()=>renderHistory();
+</script>
+</body>
+</html>
